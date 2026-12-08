@@ -86,7 +86,7 @@ function Get-Spicetify {
     }
     else {
       Write-Host -Object 'Fetching the latest spicetify version...' -NoNewline
-      $latestRelease = Invoke-RestMethod -Uri 'https://api.github.com/repos/spicetify/cli/releases/latest'
+      $latestRelease = Invoke-RestMethod -Uri 'https://api.github.com/repos/RK28A/Specify/releases/latest'
       $targetVersion = $latestRelease.tag_name -replace 'v', ''
       Write-Success
     }
@@ -95,7 +95,7 @@ function Get-Spicetify {
   process {
     Write-Host -Object "Downloading spicetify v$targetVersion..." -NoNewline
     $Parameters = @{
-      Uri            = "https://github.com/spicetify/cli/releases/download/v$targetVersion/spicetify-$targetVersion-windows-$architecture.zip"
+      Uri            = "https://github.com/RK28A/Specify/releases/download/v$targetVersion/spicetify-$targetVersion-windows-$architecture.zip"
       UseBasicParsin = $true
       OutFile        = $archivePath
     }
@@ -130,6 +130,18 @@ function Add-SpicetifyToPath {
   }
 }
 
+function Stop-Spicetify {
+  [CmdletBinding()]
+  param ()
+  process {
+    $running = Get-Process -Name 'spicetify', 'spicetifyw' -ErrorAction 'SilentlyContinue'
+    if ($running) {
+      $running | Stop-Process -Force -ErrorAction 'SilentlyContinue'
+      $running | Wait-Process -Timeout 10 -ErrorAction 'SilentlyContinue'
+    }
+  }
+}
+
 function Install-Spicetify {
   [CmdletBinding()]
   param ()
@@ -138,6 +150,7 @@ function Install-Spicetify {
   }
   process {
     $archivePath = Get-Spicetify
+    Stop-Spicetify
     Write-Host -Object 'Extracting spicetify...' -NoNewline
     Expand-Archive -Path $archivePath -DestinationPath $spicetifyFolderPath -Force
     Write-Success
@@ -187,35 +200,25 @@ else {
 #endregion Checks
 
 #region Spicetify
-$installedSpicetify = Join-Path -Path $spicetifyFolderPath -ChildPath 'spicetify.exe'
-if (-not (Test-Path -LiteralPath $installedSpicetify -PathType Leaf)) {
-  $installedCommand = Get-Command -Name 'spicetify' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-  if ($installedCommand) {
-    $installedSpicetify = $installedCommand.Source
-  }
-  else {
-    $installedSpicetify = $null
-  }
+$spicetifyConfigFolderPath = "$env:APPDATA\spicetify"
+if ($env:SPICETIFY_CONFIG) {
+  $spicetifyConfigFolderPath = $env:SPICETIFY_CONFIG
 }
-
-if ($installedSpicetify) {
-  $Host.UI.RawUI.Flushinputbuffer()
-  $choices = [System.Management.Automation.Host.ChoiceDescription[]] @(
-    (New-Object System.Management.Automation.Host.ChoiceDescription '&Yes', 'Run spicetify update.'),
-    (New-Object System.Management.Automation.Host.ChoiceDescription '&No', 'Continue with installation.')
-  )
-  $choice = $Host.UI.PromptForChoice('', 'Spicetify is already installed. Do you want to fix your installation?', $choices, 0)
-  if ($choice -eq 0) {
-    & $installedSpicetify update
-    if ($LASTEXITCODE -ne 0) {
-      throw "Spicetify update failed with exit code $LASTEXITCODE."
-    }
-    return
-  }
-}
+$spicetifyConfigPath = Join-Path -Path $spicetifyConfigFolderPath -ChildPath 'config-xpui.ini'
+$hasBackup = (Test-Path -LiteralPath $spicetifyConfigPath -PathType Leaf) -and
+  [bool](Select-String -LiteralPath $spicetifyConfigPath -Pattern '^\s*with\s*=\s*\S' -Quiet)
 
 Move-OldSpicetifyFolder
 Install-Spicetify
+
+$spicetify = Join-Path -Path $spicetifyFolderPath -ChildPath 'spicetify.exe'
+if ($hasBackup) {
+  Write-Host -Object 'Applying spicetify to Spotify...'
+  & $spicetify auto
+}
+Write-Host -Object 'Turning on the spicetify guard...'
+& $spicetify guard on
+
 Write-Host -Object "`nRun" -NoNewline
 Write-Host -Object ' spicetify -h ' -NoNewline -ForegroundColor 'Cyan'
 Write-Host -Object 'to get started'

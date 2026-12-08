@@ -21,13 +21,27 @@ Supports Windows, MacOS and Linux.
 - Inject Custom Apps
 - Make yourself in control of the Spotify client
 
+### This fork
+
+Fork of [spicetify/cli](https://github.com/spicetify/cli) that keeps Spicetify applied when Spotify updates itself.
+
+Windows (PowerShell):
+
+```powershell
+iwr -useb https://raw.githubusercontent.com/RK28A/Specify/main/install.ps1 | iex
+```
+
+Linux and MacOS:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/RK28A/Specify/main/install.sh | sh
+```
+
+The installer turns on the guard, a background process that applies Spicetify again whenever Spotify puts its original files back. Control it with `spicetify guard on`, `spicetify guard off` and `spicetify guard status`.
+
+Releases are built by the [Release workflow](.github/workflows/release.yml), started by hand from the Actions tab. Executables of this fork are not code signed.
+
 ### Links
 
 - [Installation](https://spicetify.app/docs/getting-started)
 - [Basic Usage](https://spicetify.app/docs/getting-started#basic-usage)
-
----
-
-### Code Signing Policy
-
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org/).

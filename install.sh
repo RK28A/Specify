@@ -32,21 +32,6 @@ fi
 
 spicetify_install="$HOME/.spicetify"
 exe="$spicetify_install/spicetify"
-installed_exe=
-if [ -x "$exe" ]; then
-    installed_exe="$exe"
-elif command -v spicetify >/dev/null 2>&1; then
-    installed_exe=$(command -v spicetify)
-fi
-
-if [ -n "$installed_exe" ]; then
-    echo "Spicetify is already installed. Do you want to fix your installation? (Y/n)"
-    read -r choice < /dev/tty
-    if [ "$choice" != "N" ] && [ "$choice" != "n" ]; then
-        "$installed_exe" update
-        exit 0
-    fi
-fi
 
 # wipe existing log
 > install.log :
@@ -70,7 +55,7 @@ command -v tar >/dev/null || { log "tar isn't installed!" >&2; exit 1; }
 command -v grep >/dev/null || { log "grep isn't installed!" >&2; exit 1; }
 
 # download uri
-releases_uri=https://github.com/spicetify/cli/releases
+releases_uri=https://github.com/RK28A/Specify/releases
 if [ -z "$tag" ]; then
     tag=$(curl -LsH 'Accept: application/json' $releases_uri/latest)
     tag=${tag%\,\"update_url*}
@@ -101,6 +86,13 @@ chmod +x "$exe"
 
 log "REMOVING $tar"
 rm "$tar"
+
+case $target in
+    linux-*)
+        log "TURNING ON the spicetify guard"
+        "$exe" guard on || true
+    ;;
+esac
 
 notfound() {
     cat << EOINFO

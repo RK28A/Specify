@@ -1,0 +1,94 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version like 2.46.8. Leave empty to bump the last release.
+        required: false
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    name: Release
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REQUESTED_VERSION: ${{ inputs.version }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Pick version
+        run: |
+          version="$REQUESTED_VERSION"
+          if [ -z "$version" ]; then
+            latest=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+            if [ -z "$latest" ]; then
+              version=2.46.8
+            else
+              latest=${latest#v}
+              version="${latest%.*}.$(( ${latest##*.} + 1 ))"
+            fi
+          fi
+          version=${version#v}
+          if ! echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid version: $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Build wrapper bundle
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm build:wrapper
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: "go.mod"
+
+      - name: Test
+        run: go test ./...
+
+      - name: Build
+        env:
+          CGO_ENABLED: 0
+          OUTPUT: ${{ runner.temp }}
+        run: |
+          assets="CustomApps Extensions Themes jsHelper globals.d.ts css-map.json"
+          mkdir -p "$OUTPUT/dist"
+          for target in windows/amd64/x64 windows/arm64/arm64 windows/386/x32; do
+            IFS=/ read -r os arch name <<< "$target"
+            build="$OUTPUT/build/$os-$name"
+            archive="$OUTPUT/dist/spicetify-$VERSION-$os-$name.zip"
+            GOOS=$os GOARCH=$arch go build -ldflags "-X main.version=$VERSION" -o "$build/spicetify.exe"
+            GOOS=$os GOARCH=$arch go build -ldflags "-X main.version=$VERSION -H=windowsgui" -o "$build/spicetifyw.exe"
+            zip -q -r -9 "$archive" $assets
+            zip -q -j -9 "$archive" "$build/spicetify.exe" "$build/spicetifyw.exe"
+          done
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            IFS=/ read -r os arch <<< "$target"
+            build="$OUTPUT/build/$os-$arch"
+            GOOS=$os GOARCH=$arch go build -ldflags "-X main.version=$VERSION" -o "$build/spicetify"
+            tar -czf "$OUTPUT/dist/spicetify-$VERSION-$os-$arch.tar.gz" -C "$build" spicetify -C "$PWD" $assets
+          done
+
+      - name: Publish
+        env:
+          OUTPUT: ${{ runner.temp }}
+        run: gh release create "v$VERSION" "$OUTPUT"/dist/* --target "$GITHUB_SHA" --title "v$VERSION" --generate-notes
