@@ -139,6 +139,7 @@ func init() {
 	utils.MigrateConfigFolder()
 	utils.MigrateFolders()
 	cmd.InitConfig(quiet)
+	cmd.SetAdminBypass(bypassAdminCheck)
 
 	if len(commands) < 1 {
 		help()
@@ -191,6 +192,10 @@ func main() {
 		default:
 			utils.PrintError("Invalid parameter. It has to be \"block\" or \"unblock\".")
 		}
+		return
+
+	case "guard":
+		cmd.Guard(commands[1:])
 		return
 
 	case "path":
@@ -303,10 +308,12 @@ func main() {
 		spotStat := spotifystatus.Get(spotifyPath)
 		if spotStat.IsBackupable() {
 			utils.PrintNote("spicetify is up-to-date! If you ran this because spicetify disappeared after Spotify updated, we'll attempt to fix it for you right now.")
+			unlock := cmd.LockOperations()
 			cmd.Backup(version, true)
 			cmd.CheckStates()
 			cmd.InitSetting()
 			cmd.Apply(version)
+			unlock()
 			if !noRestart {
 				cmd.SpotifyRestart()
 			}
@@ -316,6 +323,8 @@ func main() {
 	} else {
 		cmd.CheckUpdate(version)
 	}
+
+	unlock := cmd.LockOperations()
 
 	var shouldRestart bool = false
 	// Chainable commands
@@ -365,6 +374,8 @@ Run "spicetify -h" for a list of valid commands.`))
 		}
 	}
 
+	unlock()
+
 	if !noRestart && !slices.Contains(commands, "restart") && shouldRestart {
 		cmd.SpotifyRestart()
 	}
@@ -405,6 +416,10 @@ restart             Restart Spotify client.
 ` + utils.Bold("NON-CHAINABLE COMMANDS") + `
 spotify-updates     Block Spotify updates by patching spotify executable.
                     Accepts "block" or "unblock" as the parameter.
+
+guard               Keep Spicetify applied. A background process applies Spicetify again
+                    whenever Spotify puts its original files back, like after a Spotify update.
+                    Accepts "on", "off" or "status" as the parameter.
 
 path                Print path of Spotify's executable, userdata, and more.
                     1. Print executable path:
@@ -509,7 +524,7 @@ upgrade|update      Update spicetify to the latest version if an update is avail
 -v, --version       Print version number and quit
 
 For config information, run "spicetify -h config".
-For more information and reporting bugs: https://github.com/spicetify/cli/`)
+For more information and reporting bugs: https://github.com/RK28A/Specify/`)
 }
 
 func helpConfig() {

@@ -12,8 +12,21 @@ type GithubRelease struct {
 	Message string `json:"message"`
 }
 
+const (
+	Repository         = "RK28A/Specify"
+	UpstreamRepository = "spicetify/cli"
+)
+
 func FetchLatestTag() (string, error) {
-	res, err := http.Get("https://api.github.com/repos/spicetify/cli/releases/latest")
+	return fetchLatestTag(Repository)
+}
+
+func FetchLatestUpstreamTag() (string, error) {
+	return fetchLatestTag(UpstreamRepository)
+}
+
+func fetchLatestTag(repository string) (string, error) {
+	res, err := http.Get("https://api.github.com/repos/" + repository + "/releases/latest")
 	if err != nil {
 		return "", err
 	}

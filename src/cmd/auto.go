@@ -10,14 +10,20 @@ import (
 // Auto checks Spotify state, re-backup and apply if needed, then launch
 // Spotify client normally.
 func Auto(spicetifyVersion string) {
-	backupVersion := backupSection.Key("version").MustString("")
 	spotStat := spotifystatus.Get(appPath)
-	backStat := backupstatus.Get(prefsPath, backupFolder, backupVersion)
+	backStat := backupstatus.Get(appPath, backupFolder)
+	isCurrent := backupSection.Key("with").MustString("") == spicetifyVersion
+	isRebuilt := false
 
-	if spotStat.IsBackupable() && (backStat.IsEmpty() || backStat.IsOutdated()) {
+	if !isAppX && spotStat.IsApplied() && backStat.IsBackuped() && !isCurrent {
+		restoreApps()
+		spotStat = spotifystatus.Get(appPath)
+	}
+
+	if spotStat.IsBackupable() && (!backStat.IsBackuped() || !isCurrent) {
 		Backup(spicetifyVersion, true)
-		backupVersion := backupSection.Key("version").MustString("")
-		backStat = backupstatus.Get(prefsPath, backupFolder, backupVersion)
+		backStat = backupstatus.Get(appPath, backupFolder)
+		isRebuilt = true
 	}
 
 	if !backStat.IsBackuped() {
@@ -28,9 +34,11 @@ func Auto(spicetifyVersion string) {
 		spotStat = spotifystatus.Get(appDestPath)
 	}
 
-	if !spotStat.IsApplied() && backStat.IsBackuped() {
+	if isRebuilt || !spotStat.IsApplied() {
 		CheckStates()
 		InitSetting()
 		Apply(spicetifyVersion)
 	}
+
+	setApplied(true)
 }

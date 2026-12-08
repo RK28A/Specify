@@ -17,11 +17,9 @@ import (
 func SpotifyKill() error {
 	switch runtime.GOOS {
 	case "windows":
-		isRunning := exec.Command("tasklist", "/FI", "ImageName eq spotify.exe")
-		result, _ := isRunning.Output()
-		if !bytes.Contains(result, []byte("No tasks are running")) {
-			exec.Command("taskkill", "/F", "/IM", "spotify.exe").Run()
-		}
+		kill := exec.Command("taskkill", "/F", "/IM", "spotify.exe")
+		utils.HideWindow(kill)
+		kill.Run()
 	case "linux":
 		isRunning := exec.Command("pgrep", "-x", "spotify")
 		_, err := isRunning.Output()
@@ -34,6 +32,21 @@ func SpotifyKill() error {
 		})
 	}
 	return nil
+}
+
+func SpotifyRunning() bool {
+	switch runtime.GOOS {
+	case "windows":
+		list := exec.Command("tasklist", "/FI", "IMAGENAME eq spotify.exe", "/FO", "CSV", "/NH")
+		utils.HideWindow(list)
+		result, _ := list.Output()
+		return bytes.Contains(bytes.ToLower(result), []byte("spotify.exe"))
+	case "linux":
+		return exec.Command("pgrep", "-x", "spotify").Run() == nil
+	case "darwin":
+		return exec.Command("pgrep", "-x", "Spotify").Run() == nil
+	}
+	return false
 }
 
 func killSpotifyDarwin(run func(string, ...string) error) error {

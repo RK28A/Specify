@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/spicetify/cli/src/apply"
+	"github.com/spicetify/cli/src/backup"
 	backupstatus "github.com/spicetify/cli/src/status/backup"
 	spotifystatus "github.com/spicetify/cli/src/status/spotify"
 	"github.com/spicetify/cli/src/utils"
@@ -98,6 +99,8 @@ func Apply(spicetifyVersion string) {
 	if len(patchSection.Keys()) > 0 {
 		Patch()
 	}
+
+	setApplied(true)
 }
 
 // RefreshTheme updates user.css + theme.js and overwrites custom assets
@@ -190,8 +193,7 @@ func RefreshExtensions(list ...string) {
 // CheckStates examines both Backup and Spotify states to prompt informative
 // instruction for users
 func CheckStates() {
-	backupVersion := backupSection.Key("version").MustString("")
-	backStat := backupstatus.Get(prefsPath, backupFolder, backupVersion)
+	backStat := backupstatus.Get(appPath, backupFolder)
 	spotStat := spotifystatus.Get(appPath)
 
 	if backStat.IsEmpty() {
@@ -207,15 +209,17 @@ func CheckStates() {
 
 		if spotStat.IsMixed() {
 			utils.PrintInfo(`Spotify client possibly just had a new update`)
-			utils.PrintInfo(`Please run "spicetify backup apply"`)
-		} else if spotStat.IsStock() {
-			utils.PrintInfo(`Spotify client is in stock state`)
-			utils.PrintInfo(`Please run "spicetify backup apply"`)
 		} else {
-			utils.PrintInfo(`Spotify cannot be backed up at this state. Please re-install Spotify then run "spicetify backup apply"`)
+			utils.PrintInfo(`Spotify client is in stock state`)
 		}
+		utils.PrintInfo(`Please run "spicetify backup apply"`)
 
 		os.Exit(1)
+	}
+
+	if !spotStat.IsBackupable() && utils.IsNewerSpotifyBuild(utils.GetSpotifyVersion(prefsPath), backup.Version(backupFolder)) {
+		utils.PrintWarning("Spotify was updated after this backup was taken.")
+		utils.PrintInfo(`If Spotify does not work properly, re-install Spotify then run "spicetify backup apply"`)
 	}
 }
 

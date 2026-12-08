@@ -295,6 +295,28 @@ func (v SpotifyVersion) AtLeast(major, minor, patch int) bool {
 	return slices.Compare(v[:], []int{major, minor, patch}) >= 0
 }
 
+func IsNewerSpotifyBuild(version, than string) bool {
+	build, ok := spotifyBuild(version)
+	reference, okReference := spotifyBuild(than)
+	return ok && okReference && slices.Compare(build[:], reference[:]) > 0
+}
+
+func spotifyBuild(version string) ([4]int, bool) {
+	var build [4]int
+	parts := strings.Split(version, ".")
+	if len(parts) < len(build) {
+		return build, false
+	}
+	for i := range build {
+		number, err := strconv.Atoi(parts[i])
+		if err != nil {
+			return build, false
+		}
+		build[i] = number
+	}
+	return build, true
+}
+
 // GetExecutableDir returns directory of current process
 func GetExecutableDir() string {
 	exe, err := os.Executable()
@@ -363,8 +385,12 @@ func CreateJunction(location, destination string) error {
 	CheckExistAndDelete(destination)
 	switch runtime.GOOS {
 	case "windows":
-		exec.Command("cmd", "/C", "rmdir", destination).Run()
-		return exec.Command("cmd", "/C", "mklink", "/J", destination, location).Run()
+		remove := exec.Command("cmd", "/C", "rmdir", destination)
+		HideWindow(remove)
+		remove.Run()
+		link := exec.Command("cmd", "/C", "mklink", "/J", destination, location)
+		HideWindow(link)
+		return link.Run()
 	case "linux", "darwin":
 		return exec.Command("ln", "-Fsf", location, destination).Run()
 	}

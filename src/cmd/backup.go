@@ -23,8 +23,7 @@ Modded Spotify cannot be launched using original Shortcut/Start menu tile. To co
 			os.Exit(1)
 		}
 	}
-	backupVersion := backupSection.Key("version").MustString("")
-	backStat := backupstatus.Get(prefsPath, backupFolder, backupVersion)
+	backStat := backupstatus.Get(appPath, backupFolder)
 	if !backStat.IsEmpty() {
 		utils.PrintInfo("A backup is available")
 
@@ -62,6 +61,11 @@ Modded Spotify cannot be launched using original Shortcut/Start menu tile. To co
 
 	backup.Extract(backupFolder, rawFolder)
 
+	spotifyVersion := backup.Version(backupFolder)
+	if spotifyVersion == "" {
+		spotifyVersion = utils.GetSpotifyVersion(prefsPath)
+	}
+
 	utils.PrintBold("Preprocessing")
 
 	spotifyBasePath := spotifyPath
@@ -77,7 +81,7 @@ Modded Spotify cannot be launched using original Shortcut/Start menu tile. To co
 				DisableLogging: preprocSection.Key("disable_ui_logging").MustBool(false),
 				RemoveRTL:      preprocSection.Key("remove_rtl_rule").MustBool(false),
 				ExposeAPIs:     preprocSection.Key("expose_apis").MustBool(false),
-				SpotifyVer:     utils.GetSpotifyVersion(prefsPath)},
+				SpotifyVer:     spotifyVersion},
 		)
 		utils.PrintSuccess("Preprocessing completed")
 	}
@@ -89,7 +93,7 @@ Modded Spotify cannot be launched using original Shortcut/Start menu tile. To co
 
 	preprocess.StartCSS(themedFolder)
 
-	backupSection.Key("version").SetValue(utils.GetSpotifyVersion(prefsPath))
+	backupSection.Key("version").SetValue(spotifyVersion)
 	backupSection.Key("with").SetValue(spicetifyVersion)
 	if err := cfg.Write(); err != nil {
 		utils.PrintWarning(fmt.Sprintf("Failed to save config: %s", err.Error()))
@@ -154,6 +158,11 @@ func clearBackup() {
 
 // Restore uses backup to revert every changes made by Spicetify.
 func Restore() {
+	restoreApps()
+	setApplied(false)
+}
+
+func restoreApps() {
 	CheckStates()
 	checkSpotifyWriteAccess()
 	spinner, _ := utils.Spinner.Start("Restoring Spotify")
@@ -168,4 +177,21 @@ func Restore() {
 	}
 
 	spinner.Success("Restored Spotify")
+}
+
+func setApplied(applied bool) {
+	value := "0"
+	if applied {
+		value = "1"
+	}
+
+	key := backupSection.Key("applied")
+	if key.Value() == value {
+		return
+	}
+
+	key.SetValue(value)
+	if err := cfg.Write(); err != nil {
+		utils.PrintWarning(fmt.Sprintf("Failed to save config: %s", err.Error()))
+	}
 }

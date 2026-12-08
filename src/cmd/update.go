@@ -25,7 +25,7 @@ func Update(currentVersion string) bool {
 	}
 
 	utils.PrintInfo("Latest release: " + tagName)
-	var assetURL string = "https://github.com/spicetify/cli/releases/download/v" + tagName + "/spicetify-" + tagName + "-" + runtime.GOOS + "-"
+	var assetURL string = "https://github.com/" + utils.Repository + "/releases/download/v" + tagName + "/spicetify-" + tagName + "-" + runtime.GOOS + "-"
 	var location string = os.TempDir() + "/spicetify-" + tagName
 
 	if runtime.GOARCH == "386" && runtime.GOOS == "windows" {
@@ -91,7 +91,24 @@ func Update(currentVersion string) bool {
 	exeOld := exe + ".old"
 	utils.CheckExistAndDelete(exeOld)
 
+	restartGuard := stopGuard()
+	guardExe := windowlessExecutable(exe)
+	if guardExe == exe {
+		guardExe = ""
+	}
+	guardExeOld := guardExe + ".old"
+	if guardExe != "" {
+		utils.CheckExistAndDelete(guardExeOld)
+		os.Rename(guardExe, guardExeOld)
+	}
+
 	if err = os.Rename(exe, exeOld); err != nil {
+		if guardExe != "" {
+			os.Rename(guardExeOld, guardExe)
+		}
+		if restartGuard {
+			startGuard(exe)
+		}
 		permissionError(err)
 	}
 
@@ -104,10 +121,22 @@ func Update(currentVersion string) bool {
 	}
 	if err != nil {
 		os.Rename(exeOld, exe)
+		if guardExe != "" {
+			os.Rename(guardExeOld, guardExe)
+		}
+		if restartGuard {
+			startGuard(exe)
+		}
 		permissionError(err)
 	}
 
 	utils.CheckExistAndDelete(exeOld)
+	if guardExe != "" {
+		utils.CheckExistAndDelete(guardExeOld)
+	}
+	if restartGuard {
+		startGuard(exe)
+	}
 	utils.PrintSuccess("Successfully updated Spicetify to v" + tagName)
 	return true
 }
