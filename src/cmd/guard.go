@@ -16,12 +16,21 @@ import (
 )
 
 const (
-	guardTick   = 3 * time.Second
-	guardSettle = 9 * time.Second
-	guardLogMax = 512 * 1024
+	guardTick         = 3 * time.Second
+	guardSettle       = 9 * time.Second
+	guardLogMax       = 512 * 1024
+	guardLoginGrace   = 3 * time.Minute
+	guardBusyDelay    = 30 * time.Second
+	guardUpdateEvery  = 6 * time.Hour
+	guardUpdateTries  = 3
+	guardUpdateLaunch = "resume"
+	guardUpdateMarker = "guard.update"
+	guardCleanDelay   = 30 * time.Second
 )
 
 var (
+	guardUpdateDelay         = 20 * time.Second
+	guardUpdateRetryDelays   = []time.Duration{time.Minute, 5 * time.Minute, 30 * time.Minute}
 	guardRetryDelays         = []time.Duration{30 * time.Second, 2 * time.Minute, 10 * time.Minute}
 	guardWatchedTypes        = []string{".spa", ".exe", ".dll", ".pak", ".bin", ".dat", ".so"}
 	errAutostartNotSupported = errors.New("starting with your session is not supported on this system")
@@ -62,7 +71,125 @@ func (w *guardWatch) failed(signature string, now time.Time) {
 	w.failures++
 }
 
-func Guard(args []string) {
+type guardConfig struct {
+	spotifyFolder string
+	applied       bool
+	with          string
+	checkUpdate   bool
+}
+
+type guardState struct {
+	version    string
+	graceUntil time.Time
+	announced  bool
+}
+
+type guardUpdate struct {
+	version string
+	archive string
+	err     error
+}
+
+type guardUpdater struct {
+	version   string
+	directory string
+	results   chan guardUpdate
+	nextCheck time.Time
+	failures  int
+	busy      bool
+	pending   *guardUpdate
+	attempts  map[string]int
+	blocked   string
+}
+
+func newGuardUpdater(version, directory string, now time.Time) *guardUpdater {
+	return &guardUpdater{
+		version:   version,
+		directory: directory,
+		results:   make(chan guardUpdate, 1),
+		nextCheck: now.Add(guardUpdateDelay),
+		attempts:  map[string]int{},
+	}
+}
+
+func (u *guardUpdater) retry(now time.Time) {
+	u.nextCheck = now.Add(guardUpdateRetryDelays[min(u.failures, len(guardUpdateRetryDelays)-1)])
+	u.failures++
+}
+
+func (u *guardUpdater) poll(now time.Time, enabled bool) *guardUpdate {
+	if u.pending != nil {
+		return u.pending
+	}
+
+	select {
+	case result := <-u.results:
+		u.busy = false
+		switch {
+		case result.err != nil:
+			if u.failures == 0 {
+				guardLog("Cannot update Spicetify: %s", result.err.Error())
+			}
+			u.retry(now)
+		case result.archive == "":
+			u.failures = 0
+			u.nextCheck = now.Add(guardUpdateEvery)
+		default:
+			u.failures = 0
+			u.pending = &result
+			return u.pending
+		}
+	default:
+	}
+
+	if u.busy || !enabled || !utils.IsReleaseVersion(u.version) || now.Before(u.nextCheck) {
+		return nil
+	}
+
+	u.busy = true
+	go u.check(u.blocked)
+	return nil
+}
+
+func (u *guardUpdater) check(blocked string) {
+	release, err := utils.FetchLatestRelease()
+	if err != nil {
+		u.results <- guardUpdate{err: err}
+		return
+	}
+
+	version := release.Version()
+	if version == blocked || !utils.IsNewerVersion(version, u.version) {
+		u.results <- guardUpdate{}
+		return
+	}
+
+	if !canInstallRelease(u.directory) {
+		u.results <- guardUpdate{err: errors.New("cannot write to " + u.directory)}
+		return
+	}
+
+	archive, err := downloadRelease(release)
+	u.results <- guardUpdate{version: version, archive: archive, err: err}
+}
+
+func (u *guardUpdater) settle(installed bool, now time.Time) {
+	update := u.pending
+	u.pending = nil
+	if installed || update == nil {
+		return
+	}
+
+	u.attempts[update.version]++
+	if u.attempts[update.version] >= guardUpdateTries {
+		u.blocked = update.version
+		u.nextCheck = now.Add(guardUpdateEvery)
+		return
+	}
+	u.retry(now)
+}
+
+func Guard(version string, args []string) {
 	action := ""
 	if len(args) > 0 {
 		action = args[0]
@@ -78,7 +205,9 @@ func Guard(args []string) {
 	case "start":
 		startGuard("")
 	case "run":
-		guardRun()
+		guardRun(version, false)
+	case guardUpdateLaunch:
+		guardRun(version, true)
 	default:
 		utils.PrintError(`Invalid parameter. It has to be "on", "off" or "status".`)
 		os.Exit(1)
@@ -145,10 +274,18 @@ func guardRunning() bool {
 	return false
 }
 
+func guardBusy() bool {
+	lock, err := utils.TryLock(guardFile("spicetify.lock"))
+	if errors.Is(err, utils.ErrLocked) {
+		return true
+	}
+	lock.Unlock()
+	return false
+}
+
 func guardLaunch(executable string) (string, []string) {
 	if executable == "" {
-		var err error
-		if executable, err = os.Executable(); err != nil {
+		if executable = selfExecutable(); executable == "" {
 			return "", nil
 		}
 	}
@@ -163,6 +300,10 @@ func guardLaunch(executable string) (string, []string) {
 }
 
 func startGuard(executable string) bool {
+	return launchGuard(executable, "run")
+}
+
+func launchGuard(executable, action string) bool {
 	if guardRunning() {
 		return true
 	}
@@ -172,7 +313,7 @@ func startGuard(executable string) bool {
 		return false
 	}
 
-	command := exec.Command(executable, selfArgs("-q", "guard", "run")...)
+	command := exec.Command(executable, selfArgs("-q", "guard", action)...)
 	utils.Detach(command)
 	if err := command.Start(); err != nil {
 		return false
@@ -209,17 +350,26 @@ func stopGuard() bool {
 	return true
 }
 
-func guardRun() {
+func guardRun(version string, resumed bool) {
 	lock, err := utils.WaitLock(guardFile("guard.lock"), 2*time.Second)
 	if err != nil {
 		return
 	}
-	defer lock.Unlock()
+	defer func() {
+		lock.Unlock()
+	}()
 	defer func() {
 		if failure := recover(); failure != nil {
 			guardLog("Guard crashed: %v", failure)
 		}
 	}()
+
+	executable := selfExecutable()
+	directory := filepath.Dir(executable)
+	updatable := version
+	if executable == "" {
+		updatable = ""
+	}
 
 	os.Chdir(spicetifyFolder)
 	stopFile := guardFile("guard.stop")
@@ -228,9 +378,23 @@ func guardRun() {
 	if info, err := os.Stat(guardFile("guard.log")); err == nil && info.Size() > guardLogMax {
 		os.Remove(guardFile("guard.log"))
 	}
-	guardLog("Guard started")
+	guardLog("Guard started (v%s)", version)
+
+	started := time.Now()
+	state := guardState{version: version}
+	if !resumed {
+		state.graceUntil = started.Add(guardLoginGrace)
+	}
+	updater := newGuardUpdater(updatable, directory, started)
+	if installed := guardInstalledUpdate(); installed == version {
+		os.Remove(guardFile(guardUpdateMarker))
+	} else if installed != "" {
+		updater.blocked = installed
+		guardLog("Spicetify v%s was installed but v%s is running, it will not be installed again", installed, version)
+	}
 
 	watch := guardWatch{}
+	cleanups := []time.Time{started, started.Add(guardCleanDelay)}
 	for {
 		if _, err := os.Stat(stopFile); err == nil {
 			os.Remove(stopFile)
@@ -238,37 +402,126 @@ func guardRun() {
 			return
 		}
 
-		guardCheck(&watch)
+		if executable != "" && len(cleanups) > 0 && !time.Now().Before(cleanups[0]) && !guardBusy() {
+			cleanReleaseLeftovers(directory)
+			cleanups = cleanups[1:]
+		}
+
+		setting := guardCheck(&watch, &state)
+
+		if update := updater.poll(time.Now(), setting.checkUpdate); update != nil {
+			if installed, postponed := guardInstall(update, directory); !postponed {
+				updater.settle(installed, time.Now())
+				if installed {
+					lock.Unlock()
+					if launchGuard(executable, guardUpdateLaunch) {
+						return
+					}
+					if lock, err = utils.WaitLock(guardFile("guard.lock"), 2*time.Second); err != nil {
+						return
+					}
+					updater.blocked = update.version
+					guardLog("Cannot start the new guard, the current one keeps running")
+				}
+			}
+		}
+
 		time.Sleep(guardTick)
 	}
 }
 
-func guardCheck(watch *guardWatch) {
-	spotifyFolder, isApplied := guardSetting()
-	if !isApplied || spotifyFolder == "" || isStorePath(spotifyFolder) {
-		*watch = guardWatch{}
-		return
+func guardInstall(update *guardUpdate, directory string) (installed bool, postponed bool) {
+	lock, err := utils.TryLock(guardFile("spicetify.lock"))
+	if errors.Is(err, utils.ErrLocked) {
+		return false, true
+	}
+	defer lock.Unlock()
+
+	guardLog("Installing Spicetify v%s", update.version)
+	if err == nil {
+		err = installRelease(update.archive, directory)
+	}
+	discardRelease(update.archive)
+	if err != nil {
+		guardLog("Cannot install Spicetify v%s: %s", update.version, err.Error())
+		return false, false
 	}
 
-	appsFolder := filepath.Join(spotifyFolder, "Apps")
+	os.WriteFile(guardFile(guardUpdateMarker), []byte(update.version), 0600)
+	guardLog("Spicetify was updated to v%s", update.version)
+	return true, false
+}
+
+func guardInstalledUpdate() string {
+	content, err := os.ReadFile(guardFile(guardUpdateMarker))
+	if err != nil {
+		return ""
+	}
+
+	version := strings.TrimSpace(string(content))
+	if !utils.IsReleaseVersion(version) {
+		return ""
+	}
+	return version
+}
+
+func guardSignature(setting guardConfig, appsFolder string) string {
+	return installSignature(setting.spotifyFolder, appsFolder) + "with=" + setting.with
+}
+
+func guardCheck(watch *guardWatch, state *guardState) guardConfig {
+	setting := guardSetting()
+	if !setting.applied || setting.spotifyFolder == "" || isStorePath(setting.spotifyFolder) {
+		*watch = guardWatch{}
+		return setting
+	}
+
+	appsFolder := filepath.Join(setting.spotifyFolder, "Apps")
 	packages := stockPackages(appsFolder)
-	if len(packages) == 0 {
+	isRestored := len(packages) > 0
+	isOutdated := utils.IsNewerVersion(state.version, setting.with)
+	if !isRestored && !isOutdated {
 		*watch = guardWatch{}
-		return
+		state.announced = false
+		return setting
 	}
 
-	if !watch.due(installSignature(spotifyFolder, appsFolder), time.Now()) {
-		return
+	now := time.Now()
+	if !watch.due(guardSignature(setting, appsFolder), now) {
+		return setting
 	}
 
-	if !validPackages(packages) {
+	if !isRestored && watch.failures >= len(guardRetryDelays) {
+		return setting
+	}
+
+	if guardBusy() {
+		return setting
+	}
+
+	if isRestored && !validPackages(packages) {
 		guardLog("Spotify's original files cannot be read yet")
-		watch.failed(installSignature(spotifyFolder, appsFolder), time.Now())
-		return
+		watch.failed(guardSignature(setting, appsFolder), now)
+		return setting
 	}
 
-	guardLog("Spotify put its original files back, applying Spicetify again")
 	wasRunning := SpotifyRunning()
+	if !isRestored && wasRunning && now.After(state.graceUntil) {
+		if !state.announced {
+			guardLog("Spicetify v%s will be applied once Spotify is closed", state.version)
+			state.announced = true
+		}
+		watch.retryAt = now.Add(guardBusyDelay)
+		return setting
+	}
+	state.announced = false
+
+	if isRestored {
+		guardLog("Spotify put its original files back, applying Spicetify again")
+	} else {
+		guardLog("Spicetify was updated to v%s, applying it again", state.version)
+	}
+
 	if wasRunning && watch.failures == 0 {
 		guardLog("Closing Spotify")
 		SpotifyKill()
@@ -282,16 +535,19 @@ func guardCheck(watch *guardWatch) {
 	if err == nil && len(stockPackages(appsFolder)) > 0 {
 		err = errors.New("original files are still in place")
 	}
+	if err == nil && utils.IsNewerVersion(state.version, guardSetting().with) {
+		err = errors.New("the previous version is still applied")
+	}
 
 	if err != nil {
 		guardLog("Cannot apply Spicetify: %s", err.Error())
 		isFirstAttempt := watch.failures == 0
-		watch.failed(installSignature(spotifyFolder, appsFolder), time.Now())
+		watch.failed(guardSignature(guardSetting(), appsFolder), time.Now())
 		if wasRunning && isFirstAttempt {
 			guardLog("Starting Spotify")
 			runSelf("restart")
 		}
-		return
+		return setting
 	}
 
 	guardLog("Spicetify is applied")
@@ -303,9 +559,10 @@ func guardCheck(watch *guardWatch) {
 			guardLog("Cannot start Spotify: %s", err.Error())
 		}
 	}
+	return setting
 }
 
-func guardSetting() (string, bool) {
+func guardSetting() guardConfig {
 	content, err := ini.LoadSources(
 		ini.LoadOptions{
 			IgnoreContinuation:  true,
@@ -313,12 +570,15 @@ func guardSetting() (string, bool) {
 		},
 		GetConfigPath())
 	if err != nil {
-		return "", false
+		return guardConfig{}
 	}
 
-	spotifyFolder := utils.ReplaceEnvVarsInString(content.Section("Setting").Key("spotify_path").String())
-	isApplied := content.Section("Backup").Key("applied").MustBool(false)
-	return spotifyFolder, isApplied
+	return guardConfig{
+		spotifyFolder: utils.ReplaceEnvVarsInString(content.Section("Setting").Key("spotify_path").String()),
+		applied:       content.Section("Backup").Key("applied").MustBool(false),
+		with:          content.Section("Backup").Key("with").String(),
+		checkUpdate:   content.Section("Setting").Key("check_spicetify_update").MustBool(false),
+	}
 }
 
 func isStorePath(path string) bool {
@@ -374,9 +634,9 @@ func installSignature(folders ...string) string {
 }
 
 func runSelf(args ...string) error {
-	executable, err := os.Executable()
-	if err != nil {
-		return err
+	executable := selfExecutable()
+	if executable == "" {
+		return errors.New("cannot locate the spicetify executable")
 	}
 
 	command := exec.Command(executable, selfArgs(args...)...)

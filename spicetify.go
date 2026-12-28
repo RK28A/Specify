@@ -5,11 +5,9 @@ import (
 	"io"
 	"log"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"sync"
 
 	colorable "github.com/mattn/go-colorable"
@@ -195,7 +193,7 @@ func main() {
 		return
 
 	case "guard":
-		cmd.Guard(commands[1:])
+		cmd.Guard(version, commands[1:])
 		return
 
 	case "path":
@@ -286,23 +284,26 @@ func main() {
 	if slices.Contains(commands, "upgrade") || slices.Contains(commands, "update") {
 		updateStatus := cmd.Update(version)
 		spotifyPath := filepath.Join(cmd.GetSpotifyPath(), "Apps")
-		ex, err := os.Executable()
-		if err != nil {
-			ex = "spicetify"
-		}
 
 		if updateStatus {
-			spotStat := spotifystatus.Get(spotifyPath)
-			cmds := []string{"backup", "apply"}
-			if !spotStat.IsBackupable() {
-				cmds = append([]string{"restore"}, cmds...)
+			childFlags := []string{}
+			if bypassAdminCheck {
+				childFlags = append(childFlags, "--bypass-admin")
+			}
+			if quiet {
+				childFlags = append(childFlags, "-q")
+			}
+			if noRestart {
+				childFlags = append(childFlags, "-n")
 			}
 
-			cmd := exec.Command(ex, cmds...)
-			utils.CmdScanner(cmd)
-
-			cmd = exec.Command(ex, strings.Join(commands[:], " "))
-			utils.CmdScanner(cmd)
+			err := cmd.ReapplyAfterUpdate(childFlags)
+			cmd.ResumeGuard()
+			if err != nil {
+				utils.PrintError("Spicetify was updated, but applying it again failed")
+				utils.Fatal(err)
+			}
+			return
 		}
 
 		spotStat := spotifystatus.Get(spotifyPath)

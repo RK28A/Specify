@@ -82,7 +82,6 @@ func Unzip(src, dest string) error {
 
 			err = os.MkdirAll(fdir, 0700)
 			if err != nil {
-				log.Fatal(err)
 				return err
 			}
 
