@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -205,9 +206,9 @@ func Guard(version string, args []string) {
 	case "start":
 		startGuard("")
 	case "run":
-		guardRun(version, false)
+		guardRun(version, time.Now().Add(guardLoginGrace))
 	case guardUpdateLaunch:
-		guardRun(version, true)
+		guardRun(version, guardGrace(args[1:], time.Now()))
 	default:
 		utils.PrintError(`Invalid parameter. It has to be "on", "off" or "status".`)
 		os.Exit(1)
@@ -303,7 +304,7 @@ func startGuard(executable string) bool {
 	return launchGuard(executable, "run")
 }
 
-func launchGuard(executable, action string) bool {
+func launchGuard(executable string, action ...string) bool {
 	if guardRunning() {
 		return true
 	}
@@ -313,7 +314,7 @@ func launchGuard(executable, action string) bool {
 		return false
 	}
 
-	command := exec.Command(executable, selfArgs("-q", "guard", action)...)
+	command := exec.Command(executable, selfArgs(append([]string{"-q", "guard"}, action...)...)...)
 	utils.Detach(command)
 	if err := command.Start(); err != nil {
 		return false
@@ -350,7 +351,24 @@ func stopGuard() bool {
 	return true
 }
 
-func guardRun(version string, resumed bool) {
+func guardGrace(args []string, now time.Time) time.Time {
+	if len(args) == 0 {
+		return time.Time{}
+	}
+
+	seconds, err := strconv.ParseInt(args[0], 10, 64)
+	if err != nil || seconds <= 0 {
+		return time.Time{}
+	}
+
+	deadline := time.Unix(seconds, 0)
+	if limit := now.Add(guardLoginGrace); deadline.After(limit) {
+		return limit
+	}
+	return deadline
+}
+
+func guardRun(version string, graceUntil time.Time) {
 	lock, err := utils.WaitLock(guardFile("guard.lock"), 2*time.Second)
 	if err != nil {
 		return
@@ -381,10 +399,7 @@ func guardRun(version string, resumed bool) {
 	guardLog("Guard started (v%s)", version)
 
 	started := time.Now()
-	state := guardState{version: version}
-	if !resumed {
-		state.graceUntil = started.Add(guardLoginGrace)
-	}
+	state := guardState{version: version, graceUntil: graceUntil}
 	updater := newGuardUpdater(updatable, directory, started)
 	if installed := guardInstalledUpdate(); installed == version {
 		os.Remove(guardFile(guardUpdateMarker))
@@ -413,8 +428,13 @@ func guardRun(version string, resumed bool) {
 			if installed, postponed := guardInstall(update, directory); !postponed {
 				updater.settle(installed, time.Now())
 				if installed {
+					handover := []string{guardUpdateLaunch}
+					if time.Now().Before(state.graceUntil) {
+						handover = append(handover, strconv.FormatInt(state.graceUntil.Unix(), 10))
+					}
+
 					lock.Unlock()
-					if launchGuard(executable, guardUpdateLaunch) {
+					if launchGuard(executable, handover...) {
 						return
 					}
 					if lock, err = utils.WaitLock(guardFile("guard.lock"), 2*time.Second); err != nil {

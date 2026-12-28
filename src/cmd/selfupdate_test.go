@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -441,6 +442,31 @@ func TestGuardUpdaterSchedule(t *testing.T) {
 	updater.settle(true, now)
 	if updater.pending != nil || updater.blocked != "2.46.9" || updater.attempts["2.46.10"] != 0 {
 		t.Fatal("an installed update was counted as a failure")
+	}
+}
+
+func TestGuardGrace(t *testing.T) {
+	now := time.Unix(1800000000, 0)
+	inside := now.Add(guardLoginGrace / 2)
+	cases := []struct {
+		args     []string
+		expected time.Time
+	}{
+		{nil, time.Time{}},
+		{[]string{""}, time.Time{}},
+		{[]string{"soon"}, time.Time{}},
+		{[]string{"0"}, time.Time{}},
+		{[]string{"-5"}, time.Time{}},
+		{[]string{strconv.FormatInt(inside.Unix(), 10)}, inside},
+		{[]string{strconv.FormatInt(now.Add(-time.Hour).Unix(), 10)}, now.Add(-time.Hour)},
+		{[]string{strconv.FormatInt(now.Add(24*time.Hour).Unix(), 10)}, now.Add(guardLoginGrace)},
+		{[]string{"99999999999999999999"}, time.Time{}},
+	}
+
+	for _, test := range cases {
+		if actual := guardGrace(test.args, now); !actual.Equal(test.expected) {
+			t.Errorf("guardGrace(%q) = %v, expected %v", test.args, actual, test.expected)
+		}
 	}
 }
 
