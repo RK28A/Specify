@@ -17,20 +17,10 @@ void (async function hotloadWebpackModules() {
   const require = chunkQueue.push([[Symbol()], {}, (re) => re]);
   if (!require.m) await waitFor(() => require.m, 50);
   console.log("[spicetifyWrapper] Waiting for required webpack modules to load");
-  let webpackDidCallback = false;
-  // https://github.com/webpack/webpack/blob/main/lib/runtime/OnChunksLoadedRuntimeModule.js
-  require.O(
-    null,
-    [],
-    () => {
-      webpackDidCallback = true;
-    },
-    1,
-  );
 
   Spicetify.React = findReactFromWebpack(require);
 
-  await waitFor(() => webpackDidCallback, 100);
+  await waitFor(() => Spicetify.Platform?.History, 100);
   console.log("[spicetifyWrapper] All required webpack modules loaded");
   const inventory = getModuleInventory(require);
   const chunks = inventory.chunks;
@@ -62,11 +52,17 @@ void (async function hotloadWebpackModules() {
 
   if (!Spicetify.ContextMenuV2._context) Spicetify.ContextMenuV2._context = Spicetify.React.createContext({});
 
-  waitForLateComponents({ require, refreshNavLinks });
-
-  exposeRuntimeResolvers({ cache, chunks, modules, functionModules, require });
-
-  waitForURI({ cache, modules, functionModules });
+  for (const step of [
+    () => waitForLateComponents({ require, refreshNavLinks }),
+    () => exposeRuntimeResolvers({ cache, chunks, modules, functionModules, require }),
+    () => waitForURI({ cache, modules, functionModules }),
+  ]) {
+    try {
+      step();
+    } catch (error) {
+      console.error("[spicetifyWrapper] Startup step failed", error);
+    }
+  }
 
   Spicetify.Events.webpackLoaded.fire();
   refreshNavLinks?.();
