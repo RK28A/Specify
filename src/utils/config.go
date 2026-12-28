@@ -38,6 +38,7 @@ var (
 			"sidebar_config":        "0",
 			"home_config":           "1",
 			"experimental_features": "1",
+			"adblock":               "1",
 		},
 		"Patch": {},
 	}

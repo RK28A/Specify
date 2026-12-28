@@ -83,6 +83,7 @@ func Apply(spicetifyVersion string) {
 		SidebarConfig:        featureSection.Key("sidebar_config").MustBool(false),
 		HomeConfig:           featureSection.Key("home_config").MustBool(false),
 		ExpFeatures:          featureSection.Key("experimental_features").MustBool(false),
+		AdBlock:              featureSection.Key("adblock").MustBool(false),
 		SpicetifyVer:         backupSection.Key("with").MustString(""),
 	})
 	spinner.Success("Applied additional modifications")

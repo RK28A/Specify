@@ -20,6 +20,7 @@ type Flag struct {
 	SidebarConfig        bool
 	HomeConfig           bool
 	ExpFeatures          bool
+	AdBlock              bool
 	SpicetifyVer         string
 	SpotifyVer           string
 }
@@ -102,6 +103,15 @@ func AdditionalOptions(appsFolderPath string, flags Flag) {
 		}
 	}
 
+	if flags.AdBlock {
+		if err := utils.CopyFile(
+			filepath.Join(utils.GetJsHelperDir(), "adblock.js"),
+			filepath.Join(appsFolderPath, "xpui", "helper")); err != nil {
+			utils.PrintError(err.Error())
+			flags.AdBlock = false
+		}
+	}
+
 	for file, calls := range filesToModified {
 		if _, err := os.Stat(file); os.IsNotExist(err) {
 			continue
@@ -156,6 +166,10 @@ func htmlMod(htmlPath string, flags Flag) {
 
 	if flags.ExpFeatures {
 		helperHTML.WriteString("<script defer src='helper/expFeatures.js'></script>\n")
+	}
+
+	if flags.AdBlock {
+		helperHTML.WriteString("<script defer src='helper/adblock.js'></script>\n")
 	}
 
 	if flags.SpicetifyVer != "" {

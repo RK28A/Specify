@@ -603,6 +603,9 @@ sidebar_config <0 | 1>
     Enable ability to stick, hide, re-arrange sidebar items.
     Turn "Sidebar config" mode on in Profile menu and hover on sidebar items to show customization buttons.
 
+adblock <0 | 1>
+    Block audio, video and banner ads with the built-in ad blocker.
+
 ` + utils.Bold("[Patch]") + `
 Allows you to apply custom patches to Spotify.`)
 }
