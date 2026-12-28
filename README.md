@@ -38,6 +38,10 @@ curl -fsSL https://raw.githubusercontent.com/RK28A/Specify/main/install.sh | sh
 
 The installer turns on the guard, a background process that applies Spicetify again whenever Spotify puts its original files back. Control it with `spicetify guard on`, `spicetify guard off` and `spicetify guard status`.
 
+The guard also keeps this fork up to date. Shortly after it starts and then every six hours, it looks for a new release, installs it and applies it again: right away when your session starts, otherwise as soon as Spotify is closed. Its activity is written to `guard.log` in the Spicetify config folder. To stay on the installed version, run `spicetify config check_spicetify_update 0`.
+
+An ad blocker is built in and turned on by default. It is based on [adblockify](https://github.com/rxri/spicetify-extensions/tree/main/adblock) by rxri, whose license is kept next to the script in `jsHelper`. Turn it off with `spicetify config adblock 0` followed by `spicetify apply`.
+
 Releases are built by the [Release workflow](.github/workflows/release.yml), started by hand from the Actions tab. Executables of this fork are not code signed.
 
 ### Links
